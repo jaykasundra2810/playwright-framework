@@ -1,0 +1,10 @@
+{
+  "validUser": {
+    "username": "Admin",
+    "password": "admin123"
+  },
+  "invalidUser": {
+    "username": "Wrong",
+    "password": "wrong123"
+  }
+}
