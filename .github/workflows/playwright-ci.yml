@@ -11,7 +11,8 @@ on:
     - cron: "30 20 * * *"
 
 jobs:
-  test:
+  test-chromium:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -34,13 +35,13 @@ jobs:
       - name: Run Playwright tests
         env:
           CI: "true"
-        run: npx playwright test
+        run: npx playwright test --project=chromium --project=chromium-authenticated
 
       - name: Upload Playwright HTML report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-html-report
+          name: playwright-html-report-chromium
           path: reports/html
           retention-days: 14
 
@@ -48,6 +49,107 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-test-artifacts
+          name: playwright-test-artifacts-chromium
           path: reports/test-results
           retention-days: 14
+
+      - name: Notify Teams on failure (PR/push/manual)
+        if: failure() && secrets.TEAMS_WEBHOOK_URL != ''
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          payload = {
+              "text": (
+                  "Playwright CI FAILED (Chromium)\n"
+                  f"Repository: {os.environ['GITHUB_REPOSITORY']}\n"
+                  f"Event: {os.environ['GITHUB_EVENT_NAME']}\n"
+                  f"Branch/Ref: {os.environ['GITHUB_REF_NAME']}\n"
+                  f"Run: https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+              )
+          }
+          req = urllib.request.Request(
+              os.environ["TEAMS_WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+          )
+          urllib.request.urlopen(req, timeout=20).read()
+          PY
+
+  test-nightly-cross-browser:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: Run Playwright tests (${{ matrix.browser }})
+        env:
+          CI: "true"
+        run: npx playwright test --project=${{ matrix.browser }} --project=${{ matrix.browser }}-authenticated
+
+      - name: Upload Playwright HTML report (${{ matrix.browser }})
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-report-${{ matrix.browser }}
+          path: reports/html
+          retention-days: 14
+
+      - name: Upload test artifacts (${{ matrix.browser }})
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-artifacts-${{ matrix.browser }}
+          path: reports/test-results
+          retention-days: 14
+
+      - name: Notify Teams (nightly)
+        if: always() && secrets.TEAMS_WEBHOOK_URL != ''
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          MATRIX_BROWSER: ${{ matrix.browser }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          payload = {
+              "text": (
+                  f"Nightly Playwright {os.environ['MATRIX_BROWSER']} status: {os.environ['JOB_STATUS']}\n"
+                  f"Repository: {os.environ['GITHUB_REPOSITORY']}\n"
+                  f"Branch/Ref: {os.environ['GITHUB_REF_NAME']}\n"
+                  f"Run: https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+              )
+          }
+          req = urllib.request.Request(
+              os.environ["TEAMS_WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+          )
+          urllib.request.urlopen(req, timeout=20).read()
+          PY
